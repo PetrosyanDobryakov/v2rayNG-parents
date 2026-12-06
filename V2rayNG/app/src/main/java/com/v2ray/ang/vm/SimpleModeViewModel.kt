@@ -10,24 +10,20 @@ import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SimpleModeSelector
 import com.v2ray.ang.handler.SimpleServerSnapshot
-import com.v2ray.ang.handler.SpeedtestManager
-import com.v2ray.ang.extension.isComplexType
+import com.v2ray.ang.helper.MessageHelper
+import com.v2ray.ang.dto.TestServiceMessage
 import com.v2ray.ang.util.LogUtil
+import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 data class SimpleModeUiState(
     val isBusy: Boolean = false,
@@ -129,48 +125,46 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
     }
 
     /**
-     * Direct TCP ping of the region candidates, same semantics as the app's
-     * "test all (tcping)": reachable hosts get their delay stored, the rest -1.
-     * Runs off the main thread with bounded parallelism and a global timeout.
+     * Runs the app's built-in real-delay test (CoreTestService +
+     * RealPingWorkerService: TCP pre-check plus delay measured through the
+     * core, exactly like a manual "test all" run) for the given servers.
+     * Results land in MMKV on their own; this only waits for them.
+     * subscriptionId stays empty so the service never auto-removes or
+     * auto-sorts anything as a side effect.
      */
-    private suspend fun tcpPingScope(
-        snapshots: List<SimpleServerSnapshot>,
-        region: String
-    ): List<SimpleServerSnapshot> {
-        val inScope = SimpleModeSelector.filterByRegion(snapshots, region)
-        val ordered = inScope.sortedWith(
-            compareBy(
-                { SimpleModeSelector.priorityOf(SimpleModeSelector.detectRegion(it.remark, it.serverHost)) },
-                { if (it.delayMillis > 0) 0 else 1 }
-            )
-        ).take(MAX_TCP_PING)
-        if (ordered.isEmpty()) return snapshots
-        withTimeoutOrNull(TCP_PING_BUDGET_MS) {
-            supervisorScope {
-                val semaphore = Semaphore(TCP_PING_PARALLELISM)
-                ordered.map { snap ->
-                    async(Dispatchers.IO) {
-                        semaphore.withPermit {
-                            MmkvManager.encodeServerTestDelayMillis(snap.guid, measureOne(snap.guid))
-                        }
-                    }
-                }.forEach { job ->
-                    runCatching { job.await() }
+    private suspend fun runBuiltInRealPing(guids: List<String>) {
+        if (guids.isEmpty()) return
+        MessageHelper.sendMsg2TestService(
+            app,
+            TestServiceMessage(
+                key = AppConfig.MSG_MEASURE_CONFIG_START,
+                subscriptionId = "",
+                serverGuids = guids,
+                onlyTcp = false
+            ),
+            Utils.getUuid()
+        )
+        val deadline = System.currentTimeMillis() + REAL_PING_BUDGET_MS
+        while (true) {
+            val pending = withContext(Dispatchers.IO) {
+                guids.count { guid ->
+                    (MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L) == 0L
                 }
             }
+            if (pending == 0) return
+            if (System.currentTimeMillis() >= deadline) {
+                LogUtil.i(AppConfig.TAG, "SimpleMode: real-ping wait timed out, continuing with partial results")
+                return
+            }
+            delay(REAL_PING_POLL_MS)
         }
-        return withContext(Dispatchers.IO) { readSnapshots() }
     }
 
-    private fun measureOne(guid: String): Long {
-        val profile = MmkvManager.decodeServerConfig(guid) ?: return -1L
-        if (profile.configType.isComplexType()) return -1L
-        val host = profile.server.orEmpty()
-        val port = profile.serverPort?.toIntOrNull() ?: return -1L
-        if (host.isBlank() || port <= 0) return -1L
-        return runCatching {
-            SpeedtestManager.socketConnectTime(host, port, TCP_PING_TIMEOUT_MS)
-        }.getOrDefault(-1L)
+    private fun cancelBuiltInTest() {
+        MessageHelper.sendMsg2TestService(
+            app,
+            TestServiceMessage(key = AppConfig.MSG_MEASURE_CONFIG_CANCEL)
+        )
     }
 
     /**
@@ -234,13 +228,16 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
                 }
                 pushLog(context.getString(R.string.simple_log_updated, updateResult.configCount))
 
-                // 3. Fresh TCP ping of the region candidates, then pick the fastest.
+                // 3. Built-in real-delay test for the region candidates, then pick fastest.
                 _simpleState.update { it.copy(stageResId = R.string.simple_stage_pinging) }
-                val inScopeCount = withContext(Dispatchers.Default) {
-                    SimpleModeSelector.filterByRegion(snapshots, region).size
+                val candidates = withContext(Dispatchers.Default) {
+                    SimpleModeSelector.filterByRegion(snapshots, region).take(MAX_PING_CANDIDATES)
                 }
-                pushLog(context.getString(R.string.simple_log_pinging, inScopeCount))
-                snapshots = tcpPingScope(snapshots, region)
+                if (candidates.isNotEmpty()) {
+                    pushLog(context.getString(R.string.simple_log_pinging, candidates.size))
+                    runBuiltInRealPing(candidates.map { it.guid })
+                }
+                snapshots = withContext(Dispatchers.IO) { readSnapshots() }
                 _simpleState.update { it.copy(availableRegions = buildRegions(snapshots)) }
                 val best = withContext(Dispatchers.Default) {
                     SimpleModeSelector.pickBest(snapshots, region)
@@ -309,13 +306,13 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
 
     fun cancelWork() {
         connectJob?.cancel()
+        cancelBuiltInTest()
         _simpleState.update { it.copy(isBusy = false, stageResId = null) }
     }
 
     private companion object {
-        const val MAX_TCP_PING = 40
-        const val TCP_PING_PARALLELISM = 16
-        const val TCP_PING_TIMEOUT_MS = 1000
-        const val TCP_PING_BUDGET_MS = 90_000L
+        const val MAX_PING_CANDIDATES = 40
+        const val REAL_PING_BUDGET_MS = 150_000L
+        const val REAL_PING_POLL_MS = 1_500L
     }
 }

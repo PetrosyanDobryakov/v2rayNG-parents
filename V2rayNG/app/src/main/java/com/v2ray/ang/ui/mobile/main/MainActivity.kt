@@ -143,7 +143,15 @@ open class MainActivity : HelperBaseComponentActivity() {
         onAction: (MainAction) -> Unit,
         onNavigate: (MainDestination) -> Unit
     ) {
-        MainScreen(mainViewModel, onAction, onNavigate)
+        MainScreen(
+            mainViewModel = mainViewModel,
+            onAction = onAction,
+            onNavigate = onNavigate,
+            onToggleSimpleMode = {
+                MmkvManager.encodeSettings(AppConfig.PREF_SIMPLE_MODE, true)
+                settingsReturnTick.intValue++
+            }
+        )
     }
 
     private fun handleMainAction(action: MainAction) {
