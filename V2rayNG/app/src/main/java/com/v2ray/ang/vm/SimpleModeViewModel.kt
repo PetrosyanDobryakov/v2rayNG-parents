@@ -381,6 +381,7 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
             }
             pushLog(context.getString(R.string.simple_log_connected_unverified))
         }
+    }
 
     fun cancelWork() {
         connectJob?.cancel()
