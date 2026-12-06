@@ -76,12 +76,19 @@ jobs:
         distribution: 'temurin'
         java-version: '21'
 
+    - name: Decode debug keystore
+      id: android_keystore
+      uses: timheuer/base64-to-file@v2.0.0
+      with:
+        fileName: "parents-debug.jks"
+        encodedString: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+
     - name: Build Debug APK
       run: |
         cd ${{ github.workspace }}/V2rayNG
         echo "sdk.dir=${ANDROID_HOME}" > local.properties
         chmod 755 gradlew
-        ./gradlew assemblePlaystoreDebug
+        ./gradlew assemblePlaystoreDebug -Pandroid.injected.signing.store.file=${{ steps.android_keystore.outputs.filePath }} -Pandroid.injected.signing.store.password=${{ secrets.DEBUG_KEYSTORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.DEBUG_KEY_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.DEBUG_KEY_PASSWORD }}
 
     - name: Upload Debug APKs
       uses: actions/upload-artifact@v7
