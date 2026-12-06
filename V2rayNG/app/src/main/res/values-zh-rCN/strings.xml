@@ -633,5 +633,7 @@
     <string name="simple_error_generic">Something went wrong, try again</string>
     <string name="simple_stage_pinging">Pinging servers…</string>
     <string name="simple_log_pinging">Pinging %1$d servers…</string>
+    <string name="simple_log_first_run">First run: testing all servers, this takes a few minutes…</string>
+    <string name="simple_log_top_failed">Saved servers are down, running full check…</string>
     <string name="simple_exit_to_full">Advanced mode (full settings)</string>
 </resources>

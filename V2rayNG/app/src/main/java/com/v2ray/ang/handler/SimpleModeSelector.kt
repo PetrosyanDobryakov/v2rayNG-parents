@@ -137,6 +137,28 @@ object SimpleModeSelector {
         maxDelayMillis: Long = 5000L
     ): SimpleServerSnapshot? = pickBest(servers, AppConfig.SIMPLE_REGION_AUTO, maxDelayMillis)
 
+    /**
+     * Best N servers for the fast path: region-filtered, known positive delay,
+     * ordered by (AUTO priority, delay). The caller re-tests them and applies
+     * its own freshness threshold.
+     */
+    fun topN(servers: List<SimpleServerSnapshot>, region: String, n: Int): List<SimpleServerSnapshot> {
+        if (n <= 0) return emptyList()
+        val usable = filterByRegion(servers, region).filter { it.delayMillis > 0 }
+        val auto = region.uppercase() == AppConfig.SIMPLE_REGION_AUTO || region.uppercase() !in regionOrder
+        val ordered = if (auto) {
+            usable.sortedWith(
+                compareBy(
+                    { priorityOf(detectRegion(it.remark, it.serverHost)) },
+                    { it.delayMillis }
+                )
+            )
+        } else {
+            usable.sortedBy { it.delayMillis }
+        }
+        return ordered.take(n)
+    }
+
     enum class Quality { NONE, EXCELLENT, GOOD, MEDIUM, POOR }
 
     fun qualityFor(delayMillis: Long, isRunning: Boolean): Quality {

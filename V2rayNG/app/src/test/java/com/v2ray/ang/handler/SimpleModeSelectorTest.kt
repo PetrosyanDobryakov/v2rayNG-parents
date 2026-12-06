@@ -54,6 +54,30 @@ class SimpleModeSelectorTest {
     }
 
     @Test
+    fun `topN returns priority ordered best first`() {
+        val servers = listOf(
+            SimpleServerSnapshot("de", "Frankfurt 1", "", 100L),
+            SimpleServerSnapshot("ru", "Moscow 1", "", 50L),
+            SimpleServerSnapshot("lv", "Riga 1", "", 200L),
+            SimpleServerSnapshot("dead", "Riga 2", "", -1L),
+            SimpleServerSnapshot("zero", "Riga 3", "", 0L)
+        )
+        val top = SimpleModeSelector.topN(servers, "AUTO", 2)
+        assertEquals(listOf("lv", "de"), top.map { it.guid })
+    }
+
+    @Test
+    fun `topN manual region ignores priority`() {
+        val servers = listOf(
+            SimpleServerSnapshot("lv", "Riga 1", "", 50L),
+            SimpleServerSnapshot("de1", "Frankfurt 1", "", 300L),
+            SimpleServerSnapshot("de2", "Berlin 2", "", 100L)
+        )
+        val top = SimpleModeSelector.topN(servers, "DE", 5)
+        assertEquals(listOf("de2", "de1"), top.map { it.guid })
+    }
+
+    @Test
     fun `quality thresholds`() {
         assertEquals(SimpleModeSelector.Quality.EXCELLENT, SimpleModeSelector.qualityFor(120, true))
         assertEquals(SimpleModeSelector.Quality.GOOD, SimpleModeSelector.qualityFor(500, true))

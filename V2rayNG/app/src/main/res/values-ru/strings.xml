@@ -640,5 +640,7 @@
     <string name="simple_error_generic">Что-то пошло не так, попробуйте ещё раз</string>
     <string name="simple_stage_pinging">Проверяю пинг серверов…</string>
     <string name="simple_log_pinging">Проверяю пинг: %1$d серверов…</string>
+    <string name="simple_log_first_run">Первый запуск: проверяю все серверы, это займёт несколько минут…</string>
+    <string name="simple_log_top_failed">Сохранённые серверы не отвечают, запускаю полную проверку…</string>
     <string name="simple_exit_to_full">Расширенный режим (все настройки)</string>
 </resources>

@@ -96,6 +96,8 @@ object AppConfig {
     const val PREF_REAL_PING_CONCURRENCY = "pref_real_ping_concurrency"
     const val PREF_SIMPLE_MODE = "pref_simple_mode"
     const val PREF_SIMPLE_REGION = "pref_simple_region"
+    const val PREF_SIMPLE_TOP = "pref_simple_top"
+    const val PREF_SIMPLE_TOP_TIME = "pref_simple_top_time"
     const val SIMPLE_REGION_AUTO = "AUTO"
     const val SIMPLE_REGION_OTHER = "OTHER"
 

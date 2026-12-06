@@ -6,12 +6,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,10 +50,11 @@ import androidx.compose.ui.unit.dp
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.handler.SimpleModeSelector
+import com.v2ray.ang.ui.mobile.compose.LocalDarkTheme
+import com.v2ray.ang.ui.mobile.compose.NavigationBarsSpacer
 import com.v2ray.ang.ui.mobile.compose.colorFabActive
 import com.v2ray.ang.ui.mobile.compose.colorFabInactiveDark
 import com.v2ray.ang.ui.mobile.compose.colorFabInactiveLight
-import com.v2ray.ang.ui.mobile.compose.LocalDarkTheme
 import com.v2ray.ang.vm.SimpleModeUiState
 
 private const val SIMPLE_MAX_WIDTH = 480
@@ -95,8 +99,8 @@ fun SimpleModeScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(scroll)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(start = 20.dp, end = 20.dp, top = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Status dot + state
@@ -131,10 +135,10 @@ fun SimpleModeScreen(
 
         Spacer(Modifier.size(20.dp))
 
-        // Big connect button in the v2rayNG FAB language
+        // Big connect button in the v2rayNG FAB language.
+        // Tapping while busy cancels the running auto-connect.
         FloatingActionButton(
             onClick = {
-                if (state.isBusy) return@FloatingActionButton
                 if (isRunning) onDisconnect() else onConnect()
             },
             modifier = Modifier.size(96.dp),
@@ -172,117 +176,124 @@ fun SimpleModeScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        Spacer(Modifier.size(20.dp))
-
-        // Server + region card
-        Column(
-            modifier = Modifier
-                .widthIn(max = SIMPLE_MAX_WIDTH.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .padding(16.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.simple_server_title),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.size(4.dp))
-            Text(
-                text = state.selectedRemark.ifEmpty { stringResource(R.string.simple_no_server) },
-                style = MaterialTheme.typography.bodyLarge
-            )
-            if (state.selectedDelayMillis > 0) {
-                Text(
-                    text = stringResource(
-                        R.string.simple_delay_value,
-                        state.selectedDelayMillis
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.size(12.dp))
-            ExposedDropdownMenuBox(
-                expanded = regionExpanded,
-                onExpandedChange = { if (!state.isBusy) regionExpanded = !regionExpanded }
-            ) {
-                OutlinedTextField(
-                    value = regionLabel(state.region),
-                    onValueChange = {},
-                    readOnly = true,
-                    enabled = !state.isBusy,
-                    label = { Text(stringResource(R.string.simple_region_title)) },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(regionExpanded) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .menuAnchor(type = ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                )
-                ExposedDropdownMenu(
-                    expanded = regionExpanded,
-                    onDismissRequest = { regionExpanded = false }
-                ) {
-                    state.availableRegions.forEach { region ->
-                        DropdownMenuItem(
-                            text = { Text(regionLabel(region)) },
-                            onClick = {
-                                regionExpanded = false
-                                if (region != state.region) onRegionChange(region)
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
         Spacer(Modifier.size(12.dp))
 
-        // Live log: last steps, no credentials
-        if (state.logLines.isNotEmpty()) {
+        // Scrollable middle: server card, region, live log.
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(scroll)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Column(
                 modifier = Modifier
                     .widthIn(max = SIMPLE_MAX_WIDTH.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .padding(12.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(16.dp)
             ) {
-                state.logLines.forEach { line ->
+                Text(
+                    text = stringResource(R.string.simple_server_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.size(4.dp))
+                Text(
+                    text = state.selectedRemark.ifEmpty { stringResource(R.string.simple_no_server) },
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                if (state.selectedDelayMillis > 0) {
                     Text(
-                        text = line,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        text = stringResource(
+                            R.string.simple_delay_value,
+                            state.selectedDelayMillis
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Spacer(Modifier.size(12.dp))
+                ExposedDropdownMenuBox(
+                    expanded = regionExpanded,
+                    onExpandedChange = { if (!state.isBusy) regionExpanded = !regionExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = regionLabel(state.region),
+                        onValueChange = {},
+                        readOnly = true,
+                        enabled = !state.isBusy,
+                        label = { Text(stringResource(R.string.simple_region_title)) },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(regionExpanded) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(type = ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = regionExpanded,
+                        onDismissRequest = { regionExpanded = false }
+                    ) {
+                        state.availableRegions.forEach { region ->
+                            DropdownMenuItem(
+                                text = { Text(regionLabel(region)) },
+                                onClick = {
+                                    regionExpanded = false
+                                    if (region != state.region) onRegionChange(region)
+                                }
+                            )
+                        }
+                    }
+                }
             }
-            Spacer(Modifier.size(4.dp))
+
+            Spacer(Modifier.size(12.dp))
+
+            // Live log: last steps, no credentials
+            if (state.logLines.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = SIMPLE_MAX_WIDTH.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .padding(12.dp)
+                ) {
+                    state.logLines.forEach { line ->
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.size(4.dp))
+            }
+
+            state.errorResId?.let { resId ->
+                Text(
+                    text = stringResource(resId),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+                Spacer(Modifier.size(4.dp))
+            }
+
+            state.stageResId?.let { resId ->
+                Text(
+                    text = stringResource(resId),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.size(8.dp))
+            }
         }
 
-        state.errorResId?.let { resId ->
-            Text(
-                text = stringResource(resId),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error
-            )
-            Spacer(Modifier.size(4.dp))
-        }
-
-        // Error / stage line under the log for screen readers
-        state.stageResId?.let { resId ->
-            Text(
-                text = stringResource(resId),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.size(8.dp))
-        }
-
-        Spacer(Modifier.size(8.dp))
+        // Pinned at the bottom, clear of the system buttons.
         TextButton(onClick = onExitSimpleMode) {
             Text(stringResource(R.string.simple_exit_to_full))
         }
-        Spacer(Modifier.size(24.dp))
+        NavigationBarsSpacer()
     }
 }
 

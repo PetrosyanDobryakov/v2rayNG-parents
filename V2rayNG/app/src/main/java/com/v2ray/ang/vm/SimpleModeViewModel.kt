@@ -12,6 +12,7 @@ import com.v2ray.ang.handler.SimpleModeSelector
 import com.v2ray.ang.handler.SimpleServerSnapshot
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.dto.TestServiceMessage
+import com.v2ray.ang.util.JsonUtil
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.CancellationException
@@ -131,23 +132,29 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
      * so the service tests everything and never auto-removes or auto-sorts.
      * Results land in MMKV on their own; this only waits for them.
      */
-    private suspend fun runBuiltInRealPingAll(): Boolean {
-        val (initialPending, total) = withContext(Dispatchers.IO) { countPending() }
-        if (total == 0 || initialPending == 0) return total > 0
+    private suspend fun startBuiltInTest(guids: List<String>) {
         MessageHelper.sendMsg2TestService(
             app,
             TestServiceMessage(
                 key = AppConfig.MSG_MEASURE_CONFIG_START,
                 subscriptionId = "",
-                serverGuids = emptyList(),
+                serverGuids = guids,
                 onlyTcp = false
             ),
             Utils.getUuid()
         )
-        val deadline = System.currentTimeMillis() + REAL_PING_BUDGET_MS
+    }
+
+    /**
+     * Waits until every server in scope has a stored delay (or the budget
+     * runs out). Null scope means all servers. Progress is logged along the way.
+     */
+    private suspend fun awaitDelays(scope: List<String>?, budgetMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + budgetMs
         var lastProgressLog = 0L
         while (true) {
-            val (pending, _) = withContext(Dispatchers.IO) { countPending() }
+            val (pending, total) = withContext(Dispatchers.IO) { countPending(scope) }
+            if (total == 0) return false
             if (pending == 0) return true
             val now = System.currentTimeMillis()
             if (now - lastProgressLog >= REAL_PING_PROGRESS_MS) {
@@ -162,8 +169,8 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
         }
     }
 
-    private fun countPending(): Pair<Int, Int> {
-        val guids = MmkvManager.decodeAllServerList()
+    private fun countPending(scope: List<String>?): Pair<Int, Int> {
+        val guids = scope ?: MmkvManager.decodeAllServerList()
         var pending = 0
         guids.forEach { guid ->
             if ((MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L) == 0L) {
@@ -171,6 +178,34 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
             }
         }
         return pending to guids.size
+    }
+
+    private fun loadTopRemarks(): List<String> {
+        val json = MmkvManager.decodeSettingsString(AppConfig.PREF_SIMPLE_TOP, null) ?: return emptyList()
+        return runCatching {
+            JsonUtil.fromJsonSafe(json, Array<String>::class.java)?.toList().orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveTopFrom(snapshots: List<SimpleServerSnapshot>) {
+        val top = SimpleModeSelector.topN(snapshots, AppConfig.SIMPLE_REGION_AUTO, TOP_N)
+        MmkvManager.encodeSettings(AppConfig.PREF_SIMPLE_TOP, JsonUtil.toJson(top.map { it.remark }))
+        MmkvManager.encodeSettings(AppConfig.PREF_SIMPLE_TOP_TIME, System.currentTimeMillis())
+    }
+
+    private fun lastFullRun(): Long =
+        MmkvManager.decodeSettingsLong(AppConfig.PREF_SIMPLE_TOP_TIME, 0L)
+
+    private fun resolveTop(
+        snapshots: List<SimpleServerSnapshot>,
+        remarks: List<String>
+    ): List<SimpleServerSnapshot> {
+        val byRemark = snapshots.groupBy { it.remark }
+        return remarks.mapNotNull { remark ->
+            byRemark[remark]?.firstOrNull {
+                !SimpleModeSelector.isRussian(it.remark, it.serverHost)
+            }
+        }.distinctBy { it.guid }.take(TOP_N)
     }
 
     /** Built-in "sort by test results" for every subscription, like the menu does. */
@@ -192,12 +227,14 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
     }
 
     /**
-     * The auto algorithm from the request:
-     * 1. look for a working non-RU server, connect it;
+     * The auto algorithm:
+     * 1. fast path: re-test the saved top in AUTO mode (skipped when stale);
      * 2. refresh subscriptions (proxy first, direct fallback is inside
      *    AngConfigManager.updateConfigViaSubAll);
-     * 3. re-pick the fastest server in the chosen region (RU never in AUTO);
-     * 4. verify and report.
+     * 3. built-in real-delay test for ALL servers plus built-in sort,
+     *    then save the new top;
+     * 4. pick the fastest server in the chosen region (RU never in AUTO);
+     * 5. verify and report.
      *
      * @param requestStart called on the main thread with the chosen guid so the
      * Activity can run the VPN permission flow before LauncherManager.startService.
@@ -218,26 +255,33 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
                 )
             }
             try {
-                // 1. Pre-check: any working non-Russian server with a sane ping.
+                // 1. Fast path: re-test the saved top in AUTO mode, unless stale.
                 var snapshots = withContext(Dispatchers.IO) { readSnapshots() }
                 _simpleState.update { it.copy(availableRegions = buildRegions(snapshots)) }
                 val region = _simpleState.value.region
-                val preCandidate = withContext(Dispatchers.Default) {
-                    SimpleModeSelector.firstUsable(snapshots)
-                }
-                if (preCandidate != null) {
-                    pushLog(context.getString(R.string.simple_log_found, shortRemark(preCandidate.remark)))
-                    withContext(Dispatchers.IO) { MmkvManager.setSelectServer(preCandidate.guid) }
-                    _simpleState.update {
-                        it.copy(
-                            selectedRemark = preCandidate.remark,
-                            selectedDelayMillis = preCandidate.delayMillis
-                        )
-                    }
-                    requestStart(preCandidate.guid)
-                    delay(1500)
+                val topRemarks = withContext(Dispatchers.IO) { loadTopRemarks() }
+                val stale = System.currentTimeMillis() - withContext(Dispatchers.IO) { lastFullRun() } > STALE_FULL_MS
+                val fastResolved = if (region == AppConfig.SIMPLE_REGION_AUTO && topRemarks.isNotEmpty() && !stale) {
+                    withContext(Dispatchers.Default) { resolveTop(snapshots, topRemarks) }
                 } else {
-                    pushLog(context.getString(R.string.simple_log_no_working))
+                    emptyList()
+                }
+                if (fastResolved.isNotEmpty()) {
+                    pushLog(context.getString(R.string.simple_log_pinging, fastResolved.size))
+                    startBuiltInTest(fastResolved.map { it.guid })
+                    awaitDelays(fastResolved.map { it.guid }, FAST_PING_BUDGET_MS)
+                    val freshTop = withContext(Dispatchers.IO) { readSnapshots() }
+                    val fastBest = freshTop
+                        .filter { fresh -> fastResolved.any { it.guid == fresh.guid } }
+                        .filter { it.delayMillis in 1..FAST_MAX_DELAY_MS }
+                        .minByOrNull { it.delayMillis }
+                    if (fastBest != null) {
+                        connectAndVerify(context, fastBest, requestStart, isRunning)
+                        return@launch
+                    }
+                    pushLog(context.getString(R.string.simple_log_top_failed))
+                } else if (topRemarks.isEmpty()) {
+                    pushLog(context.getString(R.string.simple_log_first_run))
                 }
 
                 // 2. Refresh subscriptions (with proxy when connected, direct fallback inside).
@@ -255,11 +299,13 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
                 // 3. Built-in real-delay test for ALL servers (same as menu
                 // "test all"), then built-in sort by results.
                 _simpleState.update { it.copy(stageResId = R.string.simple_stage_pinging) }
-                val (_, totalServers) = withContext(Dispatchers.IO) { countPending() }
+                val (_, totalServers) = withContext(Dispatchers.IO) { countPending(null) }
                 if (totalServers > 0) {
                     pushLog(context.getString(R.string.simple_log_pinging, totalServers))
-                    runBuiltInRealPingAll()
+                    startBuiltInTest(emptyList())
+                    awaitDelays(null, REAL_PING_BUDGET_MS)
                     sortAllByTestResults()
+                    withContext(Dispatchers.IO) { saveTopFrom(readSnapshots()) }
                 }
                 snapshots = withContext(Dispatchers.IO) { readSnapshots() }
                 _simpleState.update { it.copy(availableRegions = buildRegions(snapshots)) }
@@ -277,49 +323,7 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
                     )
                     return@launch
                 }
-                withContext(Dispatchers.IO) { MmkvManager.setSelectServer(best.guid) }
-                _simpleState.update {
-                    it.copy(
-                        selectedRemark = best.remark,
-                        selectedDelayMillis = best.delayMillis,
-                        stageResId = R.string.simple_stage_connecting
-                    )
-                }
-                pushLog(
-                    context.getString(
-                        R.string.simple_log_connecting,
-                        shortRemark(best.remark),
-                        best.delayMillis
-                    )
-                )
-                requestStart(best.guid)
-
-                // 4. Final verify: selection kept + acceptable ping.
-                delay(2500)
-                val keptGuid = withContext(Dispatchers.IO) { MmkvManager.getSelectServer() }
-                val fresh = withContext(Dispatchers.IO) { readSnapshots() }
-                    .find { it.guid == best.guid }
-                if (keptGuid == best.guid && fresh != null && fresh.delayMillis > 0) {
-                    _simpleState.update {
-                        it.copy(
-                            isBusy = false,
-                            stageResId = null,
-                            errorResId = null,
-                            selectedDelayMillis = fresh.delayMillis,
-                            quality = SimpleModeSelector.qualityFor(fresh.delayMillis, isRunning())
-                        )
-                    }
-                    pushLog(context.getString(R.string.simple_log_connected))
-                } else {
-                    _simpleState.update {
-                        it.copy(
-                            isBusy = false,
-                            stageResId = null,
-                            quality = SimpleModeSelector.qualityFor(best.delayMillis, isRunning())
-                        )
-                    }
-                    pushLog(context.getString(R.string.simple_log_connected_unverified))
-                }
+                connectAndVerify(context, best, requestStart, isRunning)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
@@ -328,6 +332,56 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
         }
     }
 
+    private suspend fun connectAndVerify(
+        context: Context,
+        best: SimpleServerSnapshot,
+        requestStart: (String) -> Unit,
+        isRunning: () -> Boolean
+    ) {
+        withContext(Dispatchers.IO) { MmkvManager.setSelectServer(best.guid) }
+        _simpleState.update {
+            it.copy(
+                selectedRemark = best.remark,
+                selectedDelayMillis = best.delayMillis,
+                stageResId = R.string.simple_stage_connecting
+            )
+        }
+        pushLog(
+            context.getString(
+                R.string.simple_log_connecting,
+                shortRemark(best.remark),
+                best.delayMillis
+            )
+        )
+        requestStart(best.guid)
+
+        // Final verify: selection kept + acceptable ping.
+        delay(2500)
+        val keptGuid = withContext(Dispatchers.IO) { MmkvManager.getSelectServer() }
+        val fresh = withContext(Dispatchers.IO) { readSnapshots() }
+            .find { it.guid == best.guid }
+        if (keptGuid == best.guid && fresh != null && fresh.delayMillis > 0) {
+            _simpleState.update {
+                it.copy(
+                    isBusy = false,
+                    stageResId = null,
+                    errorResId = null,
+                    selectedDelayMillis = fresh.delayMillis,
+                    quality = SimpleModeSelector.qualityFor(fresh.delayMillis, isRunning())
+                )
+            }
+            pushLog(context.getString(R.string.simple_log_connected))
+        } else {
+            _simpleState.update {
+                it.copy(
+                    isBusy = false,
+                    stageResId = null,
+                    quality = SimpleModeSelector.qualityFor(best.delayMillis, isRunning())
+                )
+            }
+            pushLog(context.getString(R.string.simple_log_connected_unverified))
+        }
+
     fun cancelWork() {
         connectJob?.cancel()
         cancelBuiltInTest()
@@ -335,6 +389,10 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
     }
 
     private companion object {
+        const val TOP_N = 25
+        const val FAST_MAX_DELAY_MS = 1500L
+        const val STALE_FULL_MS = 7L * 24 * 3600 * 1000
+        const val FAST_PING_BUDGET_MS = 300_000L
         const val REAL_PING_BUDGET_MS = 1_200_000L
         const val REAL_PING_POLL_MS = 2_000L
         const val REAL_PING_PROGRESS_MS = 30_000L
