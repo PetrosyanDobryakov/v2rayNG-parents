@@ -125,38 +125,62 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
     }
 
     /**
-     * Runs the app's built-in real-delay test (CoreTestService +
-     * RealPingWorkerService: TCP pre-check plus delay measured through the
-     * core, exactly like a manual "test all" run) for the given servers.
+     * Runs the app's built-in real-delay test for ALL servers (CoreTestService
+     * + RealPingWorkerService: TCP pre-check plus delay measured through the
+     * core, exactly like the menu "test all" run). subscriptionId stays empty,
+     * so the service tests everything and never auto-removes or auto-sorts.
      * Results land in MMKV on their own; this only waits for them.
-     * subscriptionId stays empty so the service never auto-removes or
-     * auto-sorts anything as a side effect.
      */
-    private suspend fun runBuiltInRealPing(guids: List<String>) {
-        if (guids.isEmpty()) return
+    private suspend fun runBuiltInRealPingAll(): Boolean {
+        val (initialPending, total) = withContext(Dispatchers.IO) { countPending() }
+        if (total == 0 || initialPending == 0) return total > 0
         MessageHelper.sendMsg2TestService(
             app,
             TestServiceMessage(
                 key = AppConfig.MSG_MEASURE_CONFIG_START,
                 subscriptionId = "",
-                serverGuids = guids,
+                serverGuids = emptyList(),
                 onlyTcp = false
             ),
             Utils.getUuid()
         )
         val deadline = System.currentTimeMillis() + REAL_PING_BUDGET_MS
+        var lastProgressLog = 0L
         while (true) {
-            val pending = withContext(Dispatchers.IO) {
-                guids.count { guid ->
-                    (MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L) == 0L
-                }
+            val (pending, _) = withContext(Dispatchers.IO) { countPending() }
+            if (pending == 0) return true
+            val now = System.currentTimeMillis()
+            if (now - lastProgressLog >= REAL_PING_PROGRESS_MS) {
+                lastProgressLog = now
+                pushLog(getString(R.string.simple_log_pinging, pending))
             }
-            if (pending == 0) return
-            if (System.currentTimeMillis() >= deadline) {
+            if (now >= deadline) {
                 LogUtil.i(AppConfig.TAG, "SimpleMode: real-ping wait timed out, continuing with partial results")
-                return
+                return pending < total
             }
             delay(REAL_PING_POLL_MS)
+        }
+    }
+
+    private fun countPending(): Pair<Int, Int> {
+        val guids = MmkvManager.decodeAllServerList()
+        var pending = 0
+        guids.forEach { guid ->
+            if ((MmkvManager.decodeServerAffiliationInfo(guid)?.testDelayMillis ?: 0L) == 0L) {
+                pending++
+            }
+        }
+        return pending to guids.size
+    }
+
+    /** Built-in "sort by test results" for every subscription, like the menu does. */
+    private suspend fun sortAllByTestResults() = withContext(Dispatchers.IO) {
+        val subs = MmkvManager.decodeSubsList().toMutableList()
+        if (!subs.contains(AppConfig.DEFAULT_SUBSCRIPTION_ID)) {
+            subs.add(AppConfig.DEFAULT_SUBSCRIPTION_ID)
+        }
+        subs.forEach { subId ->
+            runCatching { AngConfigManager.sortByTestResultsForSub(subId) }
         }
     }
 
@@ -228,14 +252,14 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
                 }
                 pushLog(context.getString(R.string.simple_log_updated, updateResult.configCount))
 
-                // 3. Built-in real-delay test for the region candidates, then pick fastest.
+                // 3. Built-in real-delay test for ALL servers (same as menu
+                // "test all"), then built-in sort by results.
                 _simpleState.update { it.copy(stageResId = R.string.simple_stage_pinging) }
-                val candidates = withContext(Dispatchers.Default) {
-                    SimpleModeSelector.filterByRegion(snapshots, region).take(MAX_PING_CANDIDATES)
-                }
-                if (candidates.isNotEmpty()) {
-                    pushLog(context.getString(R.string.simple_log_pinging, candidates.size))
-                    runBuiltInRealPing(candidates.map { it.guid })
+                val (_, totalServers) = withContext(Dispatchers.IO) { countPending() }
+                if (totalServers > 0) {
+                    pushLog(context.getString(R.string.simple_log_pinging, totalServers))
+                    runBuiltInRealPingAll()
+                    sortAllByTestResults()
                 }
                 snapshots = withContext(Dispatchers.IO) { readSnapshots() }
                 _simpleState.update { it.copy(availableRegions = buildRegions(snapshots)) }
@@ -311,8 +335,8 @@ class SimpleModeViewModel(application: Application) : BaseViewModel(application)
     }
 
     private companion object {
-        const val MAX_PING_CANDIDATES = 40
-        const val REAL_PING_BUDGET_MS = 150_000L
-        const val REAL_PING_POLL_MS = 1_500L
+        const val REAL_PING_BUDGET_MS = 1_200_000L
+        const val REAL_PING_POLL_MS = 2_000L
+        const val REAL_PING_PROGRESS_MS = 30_000L
     }
 }

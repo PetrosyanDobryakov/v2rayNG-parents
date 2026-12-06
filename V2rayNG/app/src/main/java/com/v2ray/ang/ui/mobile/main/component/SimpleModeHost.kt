@@ -35,11 +35,15 @@ fun SimpleModeHost(
         isRunning = mainUi.isRunning,
         statusText = mainViewModel.formatStatus(mainUi.status),
         onConnect = {
-            simpleViewModel.smartConnect(
-                context = context,
-                requestStart = onRequestStart,
-                isRunning = { mainViewModel.uiState.value.isRunning }
-            )
+            if (simpleState.isBusy) {
+                simpleViewModel.cancelWork()
+            } else {
+                simpleViewModel.smartConnect(
+                    context = context,
+                    requestStart = onRequestStart,
+                    isRunning = { mainViewModel.uiState.value.isRunning }
+                )
+            }
         },
         onDisconnect = onStop,
         onRegionChange = { simpleViewModel.setRegion(it) },
