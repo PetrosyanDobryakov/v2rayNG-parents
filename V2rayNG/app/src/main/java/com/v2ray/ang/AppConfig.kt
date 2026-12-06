@@ -94,6 +94,10 @@ object AppConfig {
     const val PREF_AUTO_REMOVE_INVALID_AFTER_TEST = "pref_auto_remove_invalid_after_test"
     const val PREF_AUTO_SORT_AFTER_TEST = "pref_auto_sort_after_test"
     const val PREF_REAL_PING_CONCURRENCY = "pref_real_ping_concurrency"
+    const val PREF_SIMPLE_MODE = "pref_simple_mode"
+    const val PREF_SIMPLE_REGION = "pref_simple_region"
+    const val SIMPLE_REGION_AUTO = "AUTO"
+    const val SIMPLE_REGION_OTHER = "OTHER"
 
     /** Cache keys. */
     const val CACHE_SUBSCRIPTION_ID = "cache_subscription_id"
@@ -139,6 +143,11 @@ object AppConfig {
     const val APP_API_URL = "https://api.github.com/repos/2dust/v2rayNG/releases"
     const val APP_ISSUES_URL = "$APP_URL/issues"
     const val APP_WIKI_MODE = "$APP_URL/wiki/Mode"
+
+    /** Parents fork: update checks and APK downloads use our own releases. */
+    const val PARENTS_GITHUB_REPO = "PetrosyanDobryakov/v2rayNG-parents"
+    const val PARENTS_APP_URL = "$GITHUB_URL/$PARENTS_GITHUB_REPO"
+    const val PARENTS_APP_API_URL = "https://api.github.com/repos/$PARENTS_GITHUB_REPO/releases"
     const val APP_PRIVACY_POLICY = "$GITHUB_RAW_URL/2dust/v2rayNG/master/CR.md"
     const val APP_PROMOTION_URL = "aHR0cHM6Ly85LjIzNDQ1Ni54eXovYWJjLmh0bWw="
     const val TG_CHANNEL_URL = "https://t.me/github_2dust"

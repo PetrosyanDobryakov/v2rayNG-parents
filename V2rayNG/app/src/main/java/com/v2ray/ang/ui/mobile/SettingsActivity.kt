@@ -139,6 +139,7 @@ fun SettingsScreen(
     var confirmRemove by rememberMmkvBool(AppConfig.PREF_CONFIRM_REMOVE, false)
     var doubleColumnDisplay by rememberMmkvBool(AppConfig.PREF_DOUBLE_COLUMN_DISPLAY, false)
     var groupAllDisplay by rememberMmkvBool(AppConfig.PREF_GROUP_ALL_DISPLAY, false)
+    var simpleMode by rememberMmkvBool(AppConfig.PREF_SIMPLE_MODE, false)
     var language by remember {
         mutableStateOf(
             MmkvManager.decodeSettingsString(AppConfig.PREF_LANGUAGE, "auto") ?: "auto"
@@ -256,6 +257,12 @@ fun SettingsScreen(
                         groupAllDisplay = it
                         SettingsChangeManager.makeSetupGroupTab()
                     }
+                )
+                SettingsSwitchItem(
+                    title = stringResource(R.string.simple_mode_title),
+                    summary = stringResource(R.string.simple_mode_summary),
+                    checked = simpleMode,
+                    onCheckedChange = { simpleMode = it }
                 )
                 SettingsSwitchItem(
                     title = stringResource(R.string.title_pref_dynamic_color),

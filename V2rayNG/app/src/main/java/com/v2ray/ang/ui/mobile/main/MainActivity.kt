@@ -9,6 +9,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.core.LauncherManager
@@ -30,6 +33,7 @@ import com.v2ray.ang.ui.mobile.UserAssetActivity
 import com.v2ray.ang.ui.mobile.base.HelperBaseComponentActivity
 import com.v2ray.ang.ui.mobile.main.component.MainDestination
 import com.v2ray.ang.ui.mobile.main.component.MainScreen
+import com.v2ray.ang.ui.mobile.main.component.SimpleModeHost
 import com.v2ray.ang.ui.mobile.server.ProfileEditorResult
 import com.v2ray.ang.ui.mobile.server.ServerCustomConfigActivity
 import com.v2ray.ang.ui.mobile.server.ServerGroupActivity
@@ -46,12 +50,16 @@ import com.v2ray.ang.ui.mobile.server.ServerWireguardActivity
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import com.v2ray.ang.vm.MainViewModel
+import com.v2ray.ang.vm.SimpleModeViewModel
 
 open class MainActivity : HelperBaseComponentActivity() {
 
     protected val mainViewModel: MainViewModel by viewModels {
         MainViewModel.Factory(application)
     }
+
+    private val simpleViewModel: SimpleModeViewModel by viewModels()
+    private val settingsReturnTick = mutableIntStateOf(0)
 
     private val requestVpnPermission =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -81,6 +89,7 @@ open class MainActivity : HelperBaseComponentActivity() {
             val restartService = SettingsChangeManager.consumeRestartService()
             val refreshGroups = SettingsChangeManager.consumeSetupGroupTab()
             mainViewModel.refreshUiSettings()
+            settingsReturnTick.intValue++
             if (refreshGroups) mainViewModel.onAction(MainAction.RefreshGroups)
             if (restartService) LauncherManager.restartService(this)
         }
@@ -102,7 +111,30 @@ open class MainActivity : HelperBaseComponentActivity() {
     @Composable
     override fun ScreenContent() {
         BackHandler { moveTaskToBack(false) }
-        MainContent(mainViewModel, ::handleMainAction, ::navigateTo)
+        val tick = remember { settingsReturnTick }
+        val simpleMode = remember(tick.intValue) {
+            MmkvManager.decodeSettingsBool(AppConfig.PREF_SIMPLE_MODE, false)
+        }
+        if (simpleMode) {
+            SimpleModeHost(
+                mainViewModel = mainViewModel,
+                simpleViewModel = simpleViewModel,
+                onRequestStart = ::requestSimpleStart,
+                onStop = { LauncherManager.stopService(this) },
+                onExitSimpleMode = {
+                    MmkvManager.encodeSettings(AppConfig.PREF_SIMPLE_MODE, false)
+                    settingsReturnTick.intValue++
+                }
+            )
+        } else {
+            MainContent(mainViewModel, ::handleMainAction, ::navigateTo)
+        }
+    }
+
+    private fun requestSimpleStart(guid: String) {
+        MmkvManager.setSelectServer(guid)
+        mainViewModel.refreshSelectedGuid()
+        requestServiceStart()
     }
 
     @Composable

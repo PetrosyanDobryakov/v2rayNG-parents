@@ -16,9 +16,9 @@ import kotlinx.coroutines.withContext
 object UpdateCheckerManager {
     suspend fun checkForUpdate(includePreRelease: Boolean = false): CheckUpdateResult = withContext(Dispatchers.IO) {
         val url = if (includePreRelease) {
-            AppConfig.APP_API_URL
+            AppConfig.PARENTS_APP_API_URL
         } else {
-            AppConfig.APP_API_URL.concatUrl("latest")
+            AppConfig.PARENTS_APP_API_URL.concatUrl("latest")
         }
 
         val proxyUsername = SettingsManager.getSocksUsername()
