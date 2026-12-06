@@ -3,6 +3,7 @@ package com.v2ray.ang.vm
 import android.app.Application
 import android.content.Context
 import androidx.annotation.StringRes
+import androidx.lifecycle.viewModelScope
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.handler.AngConfigManager
